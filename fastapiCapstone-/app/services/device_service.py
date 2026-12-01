@@ -7,6 +7,7 @@ from app.models import (
 	DeviceType,
 	StatusUpdate,
 )
+from app.observability import emit_event
 from app.repositories.contracts import DeviceRepository
 
 
@@ -75,6 +76,14 @@ class DeviceService:
 		updated_device = self._repository.update_status(device_id, status)
 		if updated_device is None:
 			raise DeviceNotFoundError(f"Device '{device_id}' was not found")
+
+		if device.status != status:
+			emit_event(
+				"device_status_changed",
+				device_id=device_id,
+				old_status=device.status,
+				new_status=status,
+			)
 
 		if device.status == "online" and status == "offline":
 			create_offline_alert(self._repository, device_id)
