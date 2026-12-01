@@ -26,17 +26,19 @@ Open [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for the interactiv
 
 ## Request logging
 
-Each request gets an `X-Request-ID`: NetPulse uses the supplied header when present and returns the same value in the response, or generates one when it is absent. JSON log events include a UTC `timestamp`, `level`, `event`, and `request_id`. Device transition and alert events also include `device_id`; transitions include `old_status` and `new_status`, while completed requests include `status_code`.
+Each request gets an `X-Request-ID`. NetPulse accepts a supplied value only when it is 1-64 ASCII letters, digits, underscores, or hyphens; otherwise it generates a UUIDv4 hex value. The response echoes the accepted or generated ID. Structlog merges the middleware-bound `request_id` into each event. Common fields are `event`, lowercase `level`, UTC ISO-8601 `timestamp`, and `request_id`. Device events include `device_id`; status changes also include `old_status` and `new_status`. `request_completed` includes the HTTP `method`, route `path` (without a query string), `status_code`, and `duration_ms`.
 
 For example, one online-to-offline request produces correlated events like:
 
 ```json
-{"timestamp":"2026-12-01T10:00:00+00:00","level":"INFO","event":"device_status_changed","request_id":"lab-trace-401","device_id":"lab-router-401","old_status":"online","new_status":"offline"}
-{"timestamp":"2026-12-01T10:00:00+00:00","level":"INFO","event":"offline_alert_created","request_id":"lab-trace-401","device_id":"lab-router-401"}
-{"timestamp":"2026-12-01T10:00:00+00:00","level":"INFO","event":"request_completed","request_id":"lab-trace-401","status_code":200}
+{"device_id":"lab-router-401","old_status":"online","new_status":"offline","event":"device_status_changed","request_id":"lab-trace-401","level":"info","timestamp":"2026-12-01T10:00:00Z"}
+{"device_id":"lab-router-401","event":"offline_alert_created","request_id":"lab-trace-401","level":"info","timestamp":"2026-12-01T10:00:00Z"}
+{"method":"PATCH","path":"/devices/{device_id}/status","status_code":200,"duration_ms":4.21,"event":"request_completed","request_id":"lab-trace-401","level":"info","timestamp":"2026-12-01T10:00:00Z"}
 ```
 
-`request_id` identifies one HTTP request and is shared by its log events. `device_id` identifies the device being acted on and can appear across many requests. Use `INFO` for normal transitions, alert creation, and completed requests; `WARNING` for recoverable or unexpected conditions; and `ERROR` for failures that need investigation. Do not log passwords, tokens, secrets, full request/response bodies, or unnecessary personal/network data. Log only the fields needed for operations, treat IDs and headers as untrusted input, and keep values JSON-encoded rather than building log lines by concatenation.
+`request_id` identifies one HTTP request and is shared by its log events. `device_id` identifies the device being acted on and can appear across many requests. Use `INFO` for normal registration, transitions, alerts, and completed requests; `WARNING` for handled domain errors such as 404/409; and `ERROR` for unexpected failures that need investigation. Do not log passwords, tokens, secrets, full request/response bodies, or unnecessary personal/network data. Log only the fields needed for operations, treat IDs and headers as untrusted input, and keep values JSON-encoded rather than building log lines by concatenation.
+
+Field-name redaction is a last-resort safety net, not permission to log sensitive data. It only matches exact top-level field names; developers must still avoid logging whole bodies, personal data, and nested structures that may contain sensitive values.
 
 ## ASGI and database routes
 

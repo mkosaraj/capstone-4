@@ -1,7 +1,14 @@
+import json
+import logging
+from datetime import datetime
+from io import StringIO
+
 import pytest
 
+from app.logging_config import JSONMessageFormatter, configure_logging
 from app.models import DeviceCreate
 from app.repositories.device_repository import InMemoryDeviceRepository
+from app.routes.devices import register_device
 from app.services.device_service import (
     DeviceAlreadyExistsError,
     DeviceNotFoundError,
@@ -34,6 +41,51 @@ def test_registration(service_and_repository) -> None:
     assert device.status == "online"
     assert service.get("router-01") == device
     assert service.list() == [device]
+
+
+def test_business_events_are_json_and_redact_unsafe_device_ids(
+    service_and_repository
+) -> None:
+    service, _ = service_and_repository
+    configure_logging()
+    logger = logging.getLogger("netpulse")
+    stream = StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JSONMessageFormatter("%(message)s"))
+    logger.addHandler(handler)
+    handlers = tuple(logger.handlers)
+    configure_logging()
+    assert tuple(logger.handlers) == handlers
+    try:
+        register_device(make_device(), service)
+        service.update_status("router-01", "offline")
+        with pytest.raises(DeviceNotFoundError):
+            service.get_device("token secret\nforged")
+    finally:
+        logger.removeHandler(handler)
+
+    output = stream.getvalue()
+    events = [json.loads(line) for line in output.splitlines()]
+    expected_events = {
+        "device_registration_requested",
+        "device_registered",
+        "device_status_changed",
+        "offline_alert_created",
+    }
+    assert {event["event"] for event in events} == expected_events
+    assert all(
+        sum(event["event"] == event_name for event in events) == 1
+        for event_name in expected_events
+    )
+    assert sum(event["event"] == "device_registered" for event in events) == 1
+    registration = next(event for event in events if event["event"] == "device_registered")
+
+    assert {"event", "level", "timestamp", "device_id"} <= registration.keys()
+    datetime.fromisoformat(registration["timestamp"])
+    assert registration["level"] == "info"
+    assert registration["device_id"] == "router-01"
+    assert "device_not_found" not in {event["event"] for event in events}
+    assert "token secret" not in output
 
 
 def test_empty_device_summary(service_and_repository) -> None:
